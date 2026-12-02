@@ -4,11 +4,15 @@ Instructions for AI coding agents working on Autosubmit. Read this before
 editing code, tests, or docs. `CONTRIBUTING.md` is the guide for humans and
 `.github/workflows/` is the source of truth for CI checks. Link to those files
 instead of copying their commands. If a command, path, extra, or workflow
-referenced here changes, update this file in the same change.
+referenced here changes, update this file in the same change. If this file and
+the repository configuration disagree, trust the configuration and tell the
+human about the mismatch.
 
 Autosubmit is a Python workflow manager from the Barcelona Supercomputing
 Center. It creates experiment folders, generates job scripts, submits them to
-HPC schedulers, tracks job status, and stores metadata in a database.
+HPC schedulers, tracks job status, and stores metadata in a database. It runs
+production experiments, so correctness and backward compatibility matter more
+than speed of change.
 
 ## Repository map
 
@@ -30,35 +34,72 @@ HPC schedulers, tracks job status, and stores metadata in a database.
 - `.github/workflows/ci.yaml` for the test matrix and the docs build.
 - `.github/PULL_REQUEST_TEMPLATE.md` for the PR checklist.
 - `pyproject.toml` and `pytest.ini` on the target branch for Python version,
-  dependencies, ruff version, and pytest markers.
+  dependencies, extras, ruff version, and pytest markers.
 - `docs/source/devguide/` for internal architecture.
+
+## Workflow
+
+1. Run `git status` before editing. Note existing modified and untracked files;
+   they are the human's work, not yours.
+2. Read the code you will change, its callers, and its tests before editing.
+3. Look for an existing helper or pattern before adding a new function, class,
+   or abstraction.
+4. Make the smallest change that solves the task. One concern per change.
+5. For a bug fix, write the regression test first and check that it fails.
+6. Run the relevant checks below, then read the complete `git diff` and remove
+   anything you did not intend to change.
+7. Report as described in [Completion report](#completion-report).
 
 ## Setup and commands
 
-Create `.venv` and run `pip install -e ".[all]"`. Use the venv binaries
-`.venv/bin/python -m pytest`, `.venv/bin/ruff`, and `.venv/bin/mypy`. Read
-`pyproject.toml` and `pytest.ini` on the branch you work on.
+Create `.venv` and run `pip install -e ".[all]"`, as CI does. The only extras
+are `tests`, `lint`, `mypy`, `docs`, `postgres`, `benchmark`, and `all`. The
+`docs` extra installs Sphinx only on Python 3.11 or later. Use the venv
+binaries `.venv/bin/python -m pytest`, `.venv/bin/ruff`, and `.venv/bin/mypy`.
+
+Passing `-m` replaces the default marker filter in `pytest.ini`, it does not
+add to it. Whenever you pass `-m`, write the full filter out; never use
+`-m ""` or a shell variable that may be empty:
+
+```bash
+.venv/bin/python -m pytest test/unit -m "not docker and not postgres and not slurm and not local and not profile and not profilelong and not benchmark"
+.venv/bin/python -m pytest test/integration -m "not docker and not postgres and not slurm and not local and not profile and not profilelong and not benchmark"
+```
+
+To run one file or test, replace the directory with `<path>::<test>` and keep
+the same `-m` filter. Some tests read `$USER`; in a container without it,
+collection fails with `KeyError: 'USER'` (an environment failure).
 
 | Task | Command |
 | --- | --- |
 | Lint changed Python | `.venv/bin/ruff check <files>` |
 | Required types | The six-package mypy job from `.github/workflows/lint.yml` |
-| Unit tests | `.venv/bin/python -m pytest test/unit -m "not asprofile and not profile and not profilelong and not benchmark"` |
-| Integration | `.venv/bin/python -m pytest test/integration -m "not asprofile and not profile and not profilelong and not benchmark"` |
+| Tests | The two commands above |
 | Docs | `cd docs && make xml_coverage` when docstrings, CLI help, or examples change |
-| Dead code | `.venv/bin/vulture autosubmit` after a refactor or review feedback (install with `pip install -e ".[deadcode]"`) |
+| Dead code | `vulture autosubmit`, only if installed. Findings are candidates: entry points and plugins are loaded dynamically |
 
 Do not override `pytest.ini` `addopts`. Do not widen `[tool.ruff.lint] ignore`.
 
+### Known mismatches
+
+Report these if they affect you; do not fix them as a side effect of a task.
+
+- The default `-m` in `pytest.ini` names `asprofile`, which is not a registered
+  marker, so a plain `pytest` stops with `Unknown marker(s) in '-m'
+  expression` on pytest 9. Never put `asprofile` in a filter. The default also
+  does not exclude `profilelong`, although `CONTRIBUTING.md` says it does.
+- Vulture is configured in `[tool.vulture]` but is not in any extra. Do not
+  install it or add a dependency group for it unless the human asks.
+
 ## Tests and Docker
 
-- Tests marked `docker`, `slurm`, and `postgres` are excluded by the default
-  `-m` in `pytest.ini`. Run them explicitly, for example
-  `.venv/bin/python -m pytest test/integration -m slurm`.
+- Tests marked `docker`, `slurm`, `postgres`, and `local` need services or a
+  developer machine. Run them only when your change touches that area, with an
+  explicit marker such as `-m slurm`, and say so in your report.
 - These tests use Testcontainers and start their own containers. Do not start
   containers by hand for them.
-- If Docker is unavailable, report it as an environment failure. Do not skip
-  the tests silently and do not report them as passed.
+- If Docker or another service is unavailable, report an environment failure.
+  Do not skip the tests silently and do not report them as passed.
 - Never commit runtime data under `docker/postgres/` (`database/`,
   `experiments/`, `logs/`, `metadata/`).
 
@@ -80,6 +121,20 @@ Do not override `pytest.ini` `addopts`. Do not widen `[tool.ruff.lint] ignore`.
 - Use `pathlib.Path` for filesystem paths and SQLAlchemy idioms for database
   code, not raw SQLite.
 
+## Autosubmit safeguards
+
+- Keep backward compatibility for CLI options, configuration keys, YAML and
+  `autosubmitrc` settings, database contents, and existing experiments unless
+  the human asks otherwise. Old experiments must still load.
+- Follow the architecture and patterns already used in the module you edit.
+- Ask before adding or upgrading a dependency, or changing a database schema
+  or migration.
+- When you touch `job/`, `platforms/`, `workflow/`, `database/`, or
+  `autosubmit/git/`, consider scheduler differences, remote execution over SSH,
+  retries and timeouts, concurrent runs and locks, partial failures, and
+  whether job and workflow state stay consistent after an error. Say in your
+  report which of these you checked.
+
 ## TODO and FIXME comments
 
 - A `TODO`, `FIXME`, or `XXX` comment is context, not a task. Do not implement,
@@ -88,15 +143,6 @@ Do not override `pytest.ini` `addopts`. Do not widen `[tool.ruff.lint] ignore`.
   let the human decide.
 - Do not add a new one without an issue reference, for example
   `# TODO: handle retries (#1234)`.
-
-## Dead code
-
-Ruff reports unused imports and locals. Vulture reports unused functions,
-classes, methods, and attributes. It reads `[tool.vulture]` from
-`pyproject.toml` (confidence 70, excluding `build/`, `.venv/`, and `docs/`).
-Treat findings as candidates. Entry points, platform plugins, and wrappers are
-referenced dynamically and can be false positives. Never delete a test or an
-assertion to satisfy it. Vulture is not a required check.
 
 ## Before opening a pull request
 
@@ -109,33 +155,52 @@ Follow `.github/PULL_REQUEST_TEMPLATE.md`. A PR that ignores it can be closed.
 3. Update `CHANGELOG.md` and `docs/source/` only for user-facing changes or when
    behavior, configuration, or CLI help changes. Follow the existing CHANGELOG
    section and bullet style.
-4. Update `pyproject.toml` when a dependency changes, keeping the correct extra
-   group and `all` consistent.
-5. Report the exact commands you ran and their result. Never call a partial run
-   a full run.
+4. Update `pyproject.toml` when a dependency changes (after approval), keeping
+   the correct extra group and `all` consistent.
+
+## Git and filesystem safety
+
+- Never commit, push, tag, rebase, force-push, or open a pull request unless
+  the human explicitly asks. Leave changes in the working tree.
+- Never discard uncommitted work. Do not run `git reset --hard`, `git clean`,
+  `git checkout -- <path>`, `git restore` on files you did not change,
+  `git stash drop`, or `rm -rf` on tracked or untracked files without explicit
+  approval.
+- Preserve untracked files and existing changes. If one is in your way, stop
+  and ask.
+- Do not edit anything matched by `.gitignore`, such as `docs/build/`,
+  `*.egg-info/`, `.coverage*`, `coverage.xml`, `htmlcov/`, and `dist/`.
 
 ## Hard rules
 
-- Never commit, push, tag, or open a pull request unless the human asks. Apply
-  changes in the working tree and let the human deliver them.
-- Never rewrite history, rebase, or force-push. If the PR template asks to tidy
-  the branch, stop and ask.
 - Never run remote commands (`ssh`, `scp`, `sftp`, remote `rsync`), `gh`
   mutations, package publishing, `docker push`, or non-GET `curl`/`wget`.
 - Never turn off a check. No blanket `# type: ignore`, no `# noqa`, no skipped
   test, no weakened assertion, no edits to `pytest.ini` or the ruff ignore
   list. Fix the code or ask.
 - Never reformat, rename, or move code outside the changed lines. If a
-  formatter touches unrelated lines, revert them. One concern per PR.
+  formatter touches unrelated lines, revert only those lines.
 - Every bug fix needs a regression test that fails before and passes after.
   Before writing custom test logic, check the markers in `pytest.ini`, then
   `skipif`, `xfail`, `parametrize`, and `usefixtures`.
-- Do not edit anything matched by `.gitignore`, such as `docs/build/`,
-  `*.egg-info/`, `.coverage*`, `coverage.xml`, `htmlcov/`, and `dist/`.
 
 ## Security
 
 - Never read or print `.env`, keys, credentials, or files under `.ssh`.
 - Never put secrets in code, tests, logs, or commit messages.
-- Integration tests use Testcontainers. Do not point them at a real remote host.
+- Do not run `autosubmit` against a real `~/.autosubmitrc`, real experiments,
+  or real HPC platforms. Use the test fixtures, which never need a real host.
+
+## Completion report
+
+End every task with:
+
+- **Changes:** what you changed and the files affected.
+- **Checks run:** each exact command and its actual result (passed, failed,
+  errored). A test passed only if it ran to completion and passed.
+- **Not run:** checks or test groups you skipped, and why.
+- **Failures:** mark each as a code failure or an environment failure (missing
+  Docker, network, service, or tool).
+- **Risks:** known limitations, compatibility concerns, and anything the
+  reviewer should look at closely.
 
