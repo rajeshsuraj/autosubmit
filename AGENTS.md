@@ -45,15 +45,16 @@ than speed of change.
 3. Look for an existing helper or pattern before adding a new function, class,
    or abstraction.
 4. Make the smallest change that solves the task. One concern per change.
-5. For a bug fix, write the regression test first and check that it fails.
+5. For a bug fix, add a regression test (see [Hard rules](#hard-rules)).
 6. Run the relevant checks below, then read the complete `git diff` and remove
    anything you did not intend to change.
 7. Report as described in [Completion report](#completion-report).
 
 ## Setup and commands
 
-Create `.venv` and run `pip install -e ".[all]"`, as CI does. The only extras
-are `tests`, `lint`, `mypy`, `docs`, `postgres`, `benchmark`, and `all`. The
+Create `.venv` and run `pip install -e ".[all]"`, as the CI test and docs jobs
+do (the lint and mypy jobs install only `.[lint]` and `.[mypy]`). The only
+extras are `tests`, `lint`, `mypy`, `docs`, `postgres`, `benchmark`, and `all`. The
 `docs` extra installs Sphinx only on Python 3.11 or later. Use the venv
 binaries `.venv/bin/python -m pytest`, `.venv/bin/ruff`, and `.venv/bin/mypy`.
 
@@ -66,6 +67,9 @@ add to it. Whenever you pass `-m`, write the full filter out; never use
 .venv/bin/python -m pytest test/integration -m "not docker and not postgres and not slurm and not local and not profile and not profilelong and not benchmark"
 ```
 
+These filters deliberately leave out environment-dependent tests. They are a
+safe local subset, not the full suite: CI also runs the `docker`, `postgres`,
+and `slurm` tests and the regression suite. Say so when you report results.
 To run one file or test, replace the directory with `<path>::<test>` and keep
 the same `-m` filter. Some tests read `$USER`; in a container without it,
 collection fails with `KeyError: 'USER'` (an environment failure).
@@ -85,9 +89,11 @@ Do not override `pytest.ini` `addopts`. Do not widen `[tool.ruff.lint] ignore`.
 Report these if they affect you; do not fix them as a side effect of a task.
 
 - The default `-m` in `pytest.ini` names `asprofile`, which is not a registered
-  marker, so a plain `pytest` stops with `Unknown marker(s) in '-m'
-  expression` on pytest 9. Never put `asprofile` in a filter. The default also
-  does not exclude `profilelong`, although `CONTRIBUTING.md` says it does.
+  marker. With `--strict-markers`, pytest 9.2 (allowed by `pyproject.toml`)
+  stops with `Unknown marker(s) in '-m' expression` before running any test.
+  The default also does not exclude `profilelong`, although `CONTRIBUTING.md`
+  says it does. So do not run plain `pytest`; use the explicit filters above,
+  and never put `asprofile` in a filter.
 - Vulture is configured in `[tool.vulture]` but is not in any extra. Do not
   install it or add a dependency group for it unless the human asks.
 
@@ -96,8 +102,8 @@ Report these if they affect you; do not fix them as a side effect of a task.
 - Tests marked `docker`, `slurm`, `postgres`, and `local` need services or a
   developer machine. Run them only when your change touches that area, with an
   explicit marker such as `-m slurm`, and say so in your report.
-- These tests use Testcontainers and start their own containers. Do not start
-  containers by hand for them.
+- Tests that use Testcontainers start their own containers. Do not start
+  containers manually for those tests.
 - If Docker or another service is unavailable, report an environment failure.
   Do not skip the tests silently and do not report them as passed.
 - Never commit runtime data under `docker/postgres/` (`database/`,
@@ -168,20 +174,25 @@ Follow `.github/PULL_REQUEST_TEMPLATE.md`. A PR that ignores it can be closed.
   approval.
 - Preserve untracked files and existing changes. If one is in your way, stop
   and ask.
-- Do not edit anything matched by `.gitignore`, such as `docs/build/`,
-  `*.egg-info/`, `.coverage*`, `coverage.xml`, `htmlcov/`, and `dist/`.
+- Do not edit or commit generated, ignored artifacts such as `docs/build/`,
+  `*.egg-info/`, `.coverage*`, `coverage.xml`, `htmlcov/`, and `dist/`. A
+  tracked file can match an ignore pattern (for example `.benchmarks/*.py`),
+  so check `git ls-files <path>` before refusing to edit one.
 
 ## Hard rules
 
 - Never run remote commands (`ssh`, `scp`, `sftp`, remote `rsync`), `gh`
   mutations, package publishing, `docker push`, or non-GET `curl`/`wget`.
-- Never turn off a check. No blanket `# type: ignore`, no `# noqa`, no skipped
-  test, no weakened assertion, no edits to `pytest.ini` or the ruff ignore
-  list. Fix the code or ask.
+- Never turn off a check to hide a failure. No blanket `# type: ignore`, no
+  `# noqa`, no unjustified skip, no weakened assertion, no edits to
+  `pytest.ini` or the ruff ignore list. A conditional skip with a stated reason
+  (for example a missing tool or an unsupported platform) is fine. Otherwise
+  fix the code or ask.
 - Never reformat, rename, or move code outside the changed lines. If a
   formatter touches unrelated lines, revert only those lines.
-- Every bug fix needs a regression test that fails before and passes after.
-  Before writing custom test logic, check the markers in `pytest.ini`, then
+- Every bug fix needs a regression test that passes after the fix and, where
+  practical, fails before it. If that is not feasible, explain why in your
+  report. Before writing custom test logic, check the markers in `pytest.ini`, then
   `skipif`, `xfail`, `parametrize`, and `usefixtures`.
 
 ## Security
